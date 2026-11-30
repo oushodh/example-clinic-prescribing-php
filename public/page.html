@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prescribing example</title>
+</head>
+<body>
+<h1>Write a prescription</h1>
+<p>Example only. Use a made-up patient reference, never a real name or number. The prescriber decides: this page only lists medicines.</p>
+
+<label>Patient reference <input id="patient" maxlength="100"></label>
+
+<h2>Find a medicine</h2>
+<input id="q" type="search" placeholder="Type 2 or more letters" autocomplete="off">
+<p id="status" role="status"></p>
+<ul id="results"></ul>
+
+<h2>This prescription</h2>
+<ul id="lines"></ul>
+<button id="save" type="button">Save prescription</button>
+<p id="saved" role="status"></p>
+
+<script>
+// All text goes in with textContent, so nothing from the API is read as HTML.
+const $ = (id) => document.getElementById(id);
+const lines = [];
+let timer;
+
+$('q').addEventListener('input', () => {
+  clearTimeout(timer);
+  const q = $('q').value.trim();
+  if (q.length < 2) { $('results').replaceChildren(); $('status').textContent = ''; return; }
+  timer = setTimeout(() => search(q), 250); // waits until typing stops
+});
+
+async function search(q) {
+  $('status').textContent = 'Searching...';
+  try {
+    const r = await fetch('/search?q=' + encodeURIComponent(q));
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error);
+    $('status').textContent = data.items.length ? '' : 'No medicine found.';
+    $('results').replaceChildren(...data.items.map((m) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Add';
+      b.onclick = () => { lines.push({ uuid: m.uuid, product_name: m.product_name, dose: '', directions: '' }); draw(); };
+      li.append(b, ' ', [m.product_name, m.generic_name, m.manufacturer].filter(Boolean).join(' | '));
+      return li;
+    }));
+  } catch (e) {
+    $('status').textContent = e.message || 'Search failed.';
+  }
+}
+
+function draw() {
+  $('lines').replaceChildren(...lines.map((l, i) => {
+    const li = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = l.product_name;
+    const dose = document.createElement('input');
+    dose.placeholder = 'Dose';
+    dose.value = l.dose;
+    dose.oninput = () => { l.dose = dose.value; };
+    const dir = document.createElement('input');
+    dir.placeholder = 'Directions';
+    dir.value = l.directions;
+    dir.oninput = () => { l.directions = dir.value; };
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.textContent = 'Remove';
+    rm.onclick = () => { lines.splice(i, 1); draw(); };
+    li.append(name, ' ', dose, ' ', dir, ' ', rm);
+    return li;
+  }));
+}
+
+$('save').onclick = async () => {
+  const r = await fetch('/prescriptions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ patient_ref: $('patient').value, lines }),
+  });
+  const data = await r.json();
+  $('saved').textContent = r.ok ? 'Saved as prescription ' + data.id + '. See /prescriptions/' + data.id : data.error;
+  if (r.ok) { lines.length = 0; draw(); }
+};
+</script>
+</body>
+</html>
