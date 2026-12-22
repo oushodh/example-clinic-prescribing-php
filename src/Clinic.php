@@ -49,7 +49,7 @@ final class Clinic
 
         return [200, ['items' => array_map(fn($m) => [
             'uuid' => $m->uuid, 'product_name' => $m->productName, 'generic_name' => $m->genericName,
-            'strength' => $m->strength, 'dosage_form' => $m->dosageForm, 'manufacturer' => $m->manufacturer,
+            'strength' => $m->strength, 'dosage_form' => $m->dosageForm, 'manufacturer' => $m->manufacturer?->name,
         ], $result->items)]];
     }
 

@@ -29,6 +29,7 @@ final class ClinicTest extends TestCase
 
         $this->assertSame(200, $status);
         $this->assertSame(['a', 'b'], array_column($data['items'], 'uuid'));
+        $this->assertSame('Beximco Pharmaceuticals Ltd.', $data['items'][0]['manufacturer']);
         $this->assertSame('650 mg', $data['items'][1]['strength']);
         $this->assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM prescription_lines')->fetchColumn());
         $this->assertSame(400, $this->clinic->handle('GET', '/search', ['q' => 'n'])[0]);

@@ -6,6 +6,7 @@ namespace App\Tests;
 
 use Oushodh\Client;
 use Oushodh\Exception\ServerException;
+use Oushodh\MedicineType;
 use Oushodh\Model\SearchResult;
 
 /** Answers from arrays and never touches the network. */
@@ -27,7 +28,7 @@ final class FakeClient extends Client
         }
     }
 
-    public function search(string $q, ?int $limit = null): SearchResult
+    public function search(string $q, ?int $limit = null, ?int $offset = null, ?string $form = null, ?int $manufacturer = null, MedicineType|string|null $type = null, ?bool $dgdaListed = null): SearchResult
     {
         $this->check();
 

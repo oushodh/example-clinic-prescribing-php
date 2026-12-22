@@ -14,7 +14,7 @@ lists medicines, and it is not medical advice. Use made-up patient references, n
 - Store IDs, not API answers: search rows are answered and dropped. A prescription is the clinic's own record, so a
   line keeps the `uuid`, the `product_name` as shown, and the doctor's words.
 - Errors: when search fails, the page says so and the doctor can try again. The error is logged. The SDK retries
-  `429` itself, and waits for `Retry-After`.
+  `429 rate_limited` itself, and waits for `Retry-After`. A used-up daily or monthly limit is not retried.
 - No bulk collection: the page only searches, with limit 10.
 
 ## Setup
@@ -27,7 +27,7 @@ cp .env.example .env     # then put your key after OUSHODH_API_KEY=
 ```
 
 Use a test key from the member portal (https://app.oushodh.dev) while you try it. A new account starts on the free
-tier: one test key and 1,000 requests a month, enough to try this example. Sign up at https://app.oushodh.dev/sign-up.
+tier: one test key and 300 requests a month, enough to try this example. Sign up at https://app.oushodh.dev/sign-up.
 
 | Variable | What it does |
 |---|---|
