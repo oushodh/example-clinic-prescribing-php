@@ -7,12 +7,15 @@ namespace App\Tests;
 use Oushodh\Client;
 use Oushodh\Exception\ServerException;
 use Oushodh\MedicineType;
+use Oushodh\Model\LookupResult;
 use Oushodh\Model\SearchResult;
 
 /** Answers from arrays and never touches the network. */
 final class FakeClient extends Client
 {
     public bool $down = false;
+    /** The uuid the API answers with, when it is not the one asked for. */
+    public ?string $uuid = null;
     /** @var list<array<string, mixed>> */
     public array $found = [];
 
@@ -33,5 +36,15 @@ final class FakeClient extends Client
         $this->check();
 
         return new SearchResult(['items' => $this->found, 'total' => count($this->found)]);
+    }
+
+    public function lookupMedicines(array $refs): LookupResult
+    {
+        $this->check();
+
+        return new LookupResult(['items' => array_map(
+            fn(string $ref) => ['ref' => $ref, 'medicine' => Fixtures::medicine(['uuid' => $this->uuid ?? $ref])],
+            $refs,
+        )]);
     }
 }

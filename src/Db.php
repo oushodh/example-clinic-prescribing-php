@@ -8,6 +8,7 @@ use PDO;
 
 final class Db
 {
+    /** Opens the SQLite file (or ':memory:'), creates the tables, and adds one prescription when it is new. */
     public static function open(string $path): PDO
     {
         $pdo = new PDO('sqlite:' . $path, options: [
@@ -30,6 +31,12 @@ final class Db
                 directions TEXT NOT NULL
             );
         SQL);
+
+        if ($pdo->query('SELECT COUNT(*) FROM prescriptions')->fetchColumn() === 0) {
+            $pdo->prepare('INSERT INTO prescriptions (patient_ref, created_at) VALUES (?, ?)')->execute(['PT-0001', gmdate('Y-m-d\TH:i:s\Z')]);
+            $pdo->prepare('INSERT INTO prescription_lines (prescription_id, oushodh_uuid, product_name, dose, directions) VALUES (1, ?, ?, ?, ?)')
+                ->execute(['01a1ba6f-f4d6-7143-ac84-9376f520eef8', 'Napa 500 mg Tablet', 'The doctor writes the dose here.', 'The doctor writes the directions here.']);
+        }
 
         return $pdo;
     }
