@@ -8,61 +8,72 @@ use Oushodh\Client;
 use Oushodh\Exception\OushodhException;
 use PDO;
 
-/** The page and three routes. Each returns [status, content type, body]. */
+/** The pages and the routes. Without a key there is no client: the pages still open, and say what to do. */
 final class Clinic
 {
     private const MAX = 500;
+    private const NO_KEY = 'Set OUSHODH_API_KEY in .env, then start again. Get a free key: https://app.oushodh.dev/keys';
 
-    public function __construct(private PDO $db, private Client $client, private string $pageFile = __DIR__ . '/../public/page.html')
+    public function __construct(private PDO $db, private ?Client $client)
     {
     }
 
-    /** @return array{0: int, 1: string, 2: string} */
-    public function handle(string $method, string $path, array $query = [], string $body = ''): array
+    /** @param array<mixed> $query */
+    public function handle(string $method, string $path, array $query = [], string $body = ''): Response
     {
-        if ($method === 'GET' && $path === '/') {
-            return [200, 'text/html; charset=utf-8', (string) file_get_contents($this->pageFile)];
-        }
-        [$status, $data] = match (true) {
-            $method === 'GET' && $path === '/search' => $this->search((string) ($query['q'] ?? '')),
+        return match (true) {
+            $method === 'GET' && $path === '/' => $this->index(),
+            $method === 'GET' && $path === '/new' => $this->page('new', 'Write a prescription'),
+            $method === 'GET' && $path === '/search' => $this->search($query['q'] ?? null),
             $method === 'POST' && $path === '/prescriptions' => $this->save(json_decode($body, true)),
-            $method === 'GET' && preg_match('#^/prescriptions/(\d+)$#', $path, $m) === 1 => $this->show((int) $m[1]),
-            default => [404, ['error' => 'not found']],
+            $method === 'GET' && preg_match('#^/prescriptions/(\d{1,18})$#', $path, $m) === 1 => $this->show((int) $m[1]),
+            $method === 'GET' && preg_match('#^/prescriptions/(\d{1,18})/page$#', $path, $m) === 1 => $this->showPage((int) $m[1]),
+            default => $this->page('not-found', 'Not found', [], 404),
         };
+    }
 
-        return [$status, 'application/json', json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
+    private function index(): Response
+    {
+        return $this->page('prescriptions', 'Prescriptions', ['prescriptions' => $this->db->query(<<<'SQL'
+            SELECT p.*, (SELECT COUNT(*) FROM prescription_lines l WHERE l.prescription_id = p.id) AS medicines
+            FROM prescriptions p ORDER BY p.id DESC LIMIT 20
+        SQL)]);
     }
 
     /** One row is one brand in one strength and form. The rows are answered, not stored. */
-    private function search(string $q): array
+    private function search(mixed $q): Response
     {
-        if (mb_strlen(trim($q)) < 2) {
-            return [400, ['error' => 'q needs at least 2 characters']];
+        $q = is_string($q) ? trim($q) : '';
+        if (mb_strlen($q) < 3 || mb_strlen($q) > 100) {
+            return self::error(400, 'Type at least 3 letters.');
+        }
+        if (!$this->client) {
+            return self::error(503, self::NO_KEY);
         }
         try {
-            $result = $this->client->search(trim($q), limit: 10);
+            $items = $this->client->search($q, limit: 10)->items;
         } catch (OushodhException $e) {
-            error_log('search failed: ' . $e->getMessage());
+            error_log('Oushodh: search failed: ' . $e->getMessage());
 
-            return [502, ['error' => 'Search is not available now. Try again in a moment.']];
+            return self::error(502, 'Search is not available right now. Try again in a moment.');
         }
 
-        return [200, ['items' => array_map(fn($m) => [
-            'uuid' => $m->uuid, 'product_name' => $m->productName, 'generic_name' => $m->genericName,
-            'strength' => $m->strength, 'dosage_form' => $m->dosageForm, 'manufacturer' => $m->manufacturer?->name,
-        ], $result->items)]];
+        return Response::json(['items' => array_map(
+            fn($m) => (new Medicine($m))->row() + ['strength' => $m->strength, 'dosage_form' => $m->dosageForm],
+            $items,
+        )]);
     }
 
-    private function save(mixed $in): array
+    private function save(mixed $in): Response
     {
         $lines = is_array($in) ? ($in['lines'] ?? null) : null;
         if (!is_array($in) || !self::text($in['patient_ref'] ?? null) || !is_array($lines) || $lines === []) {
-            return [400, ['error' => 'patient_ref and at least one line are required']];
+            return self::error(400, 'patient_ref and at least one line are required');
         }
         foreach ($lines as $l) {
-            if (!is_array($l) || !self::text($l['uuid'] ?? null) || !self::text($l['product_name'] ?? null)
+            if (!is_array($l) || !is_string($l['uuid'] ?? null) || !preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $l['uuid']) || !self::text($l['product_name'] ?? null)
                 || !self::text($l['dose'] ?? null) || !is_string($l['directions'] ?? null) || mb_strlen($l['directions']) > self::MAX) {
-                return [400, ['error' => 'each line needs uuid, product_name, dose and directions']];
+                return self::error(400, 'each line needs uuid, product_name, dose and directions');
             }
         }
 
@@ -76,21 +87,79 @@ final class Clinic
         }
         $this->db->commit();
 
-        return [201, ['id' => $id]];
+        return Response::json(['id' => $id], 201);
     }
 
-    private function show(int $id): array
+    private function show(int $id): Response
+    {
+        $rx = $this->find($id);
+
+        return $rx ? Response::json($rx) : self::error(404, 'no such prescription');
+    }
+
+    private function showPage(int $id): Response
+    {
+        $rx = $this->find($id);
+
+        return $rx
+            ? $this->page('prescription', "Prescription $id", ['rx' => $rx, 'medicines' => $this->medicines($rx['lines'])])
+            : $this->page('not-found', 'Not found', [], 404);
+    }
+
+    /**
+     * The details of each line's medicine, read live and not saved. A lookup takes 10 IDs, and each ID is one request.
+     *
+     * @param list<array<string, string>> $lines
+     * @return array<string, Medicine>
+     */
+    private function medicines(array $lines): array
+    {
+        $found = [];
+        try {
+            foreach (array_chunk(array_values(array_unique(array_column($lines, 'uuid'))), 10) as $uuids) {
+                foreach ($this->client?->lookupMedicines($uuids)->items ?? [] as $item) {
+                    if (!$item->medicine) {
+                        continue;
+                    }
+                    $found[$item->ref] = new Medicine($item->medicine);
+                    // Two records were merged: the answer carries the ID to keep. The name stays as the doctor saw it.
+                    if ($item->medicine->uuid !== $item->ref) {
+                        $this->db->prepare('UPDATE prescription_lines SET oushodh_uuid = ? WHERE oushodh_uuid = ?')
+                            ->execute([$item->medicine->uuid, $item->ref]);
+                    }
+                }
+            }
+        } catch (OushodhException $e) {
+            error_log('Oushodh: no details: ' . $e->getMessage());
+        }
+
+        return $found;
+    }
+
+    /** @return array{id: int, patient_ref: string, created_at: string, lines: list<array<string, string>>}|null */
+    private function find(int $id): ?array
     {
         $stmt = $this->db->prepare('SELECT id, patient_ref, created_at FROM prescriptions WHERE id = ?');
         $stmt->execute([$id]);
         $rx = $stmt->fetch();
         if ($rx === false) {
-            return [404, ['error' => 'no such prescription']];
+            return null;
         }
         $lines = $this->db->prepare('SELECT oushodh_uuid AS uuid, product_name, dose, directions FROM prescription_lines WHERE prescription_id = ? ORDER BY id');
         $lines->execute([$id]);
 
-        return [200, $rx + ['lines' => $lines->fetchAll()]];
+        return $rx + ['lines' => $lines->fetchAll()];
+    }
+
+    /** @param array<string, mixed> $vars */
+    private function page(string $view, string $title, array $vars = [], int $status = 200): Response
+    {
+        return new Response(View::page($view, $title, $this->client !== null, $vars), $status);
+    }
+
+    private static function error(int $status, string $message): Response
+    {
+        return Response::json(['error' => $message], $status);
     }
 
     private static function text(mixed $v): bool
